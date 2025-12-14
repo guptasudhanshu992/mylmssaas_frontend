@@ -1,0 +1,752 @@
+/**
+ * Commerce Hub - Unified commerce management interface
+ * Combines: Orders/Payments, Reviews
+ */
+
+import { useState, useEffect } from 'react';
+import {
+  Box,
+  Typography,
+  Card,
+  CardContent,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Chip,
+  Button,
+  IconButton,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  TextField,
+  Alert,
+  Grid,
+  InputAdornment,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
+  Tooltip,
+  CircularProgress,
+  Rating,
+  Avatar,
+  useMediaQuery,
+  useTheme,
+} from '@mui/material';
+import PaymentIcon from '@mui/icons-material/Payment';
+import StarIcon from '@mui/icons-material/Star';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import SearchIcon from '@mui/icons-material/Search';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import CancelIcon from '@mui/icons-material/Cancel';
+import FlagIcon from '@mui/icons-material/Flag';
+import AddIcon from '@mui/icons-material/Add';
+import RemoveIcon from '@mui/icons-material/Remove';
+import LockIcon from '@mui/icons-material/Lock';
+import LockOpenIcon from '@mui/icons-material/LockOpen';
+import { useSnackbar } from '../../contexts/SnackbarContext';
+import apiClient from '../../services/apiClient';
+
+// Import existing components
+import PaymentManagement from './PaymentManagement';
+
+const CommerceHub = ({ section = 'orders' }) => {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  const { showSuccess, showError } = useSnackbar();
+  
+  // Map section prop to activeTab index
+  const getSectionIndex = (sectionId) => {
+    switch (sectionId) {
+      case 'orders': return 0;
+      case 'reviews': return 1;
+      default: return 0;
+    }
+  };
+  
+  const [activeTab, setActiveTab] = useState(getSectionIndex(section));
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  // Reviews state
+  const [reviews, setReviews] = useState([]);
+  const [reviewFilter, setReviewFilter] = useState('pending');
+  const [selectedReview, setSelectedReview] = useState(null);
+  const [reviewActionOpen, setReviewActionOpen] = useState(false);
+  const [reviewAction, setReviewAction] = useState('');
+  const [rejectReason, setRejectReason] = useState('');
+
+  // Update activeTab when section prop changes
+  useEffect(() => {
+    setActiveTab(getSectionIndex(section));
+  }, [section]);
+
+  // Fetch data based on active tab
+  useEffect(() => {
+    if (activeTab === 2) {
+      fetchWallets();
+    } else if (activeTab === 3) {
+      fetchReviews();
+    }
+  }, [activeTab, reviewFilter]);
+
+  const fetchWallets = async () => {
+    setLoading(true);
+    try {
+      const [walletsRes, statsRes] = await Promise.allSettled([
+        apiClient.get('/wallet/admin/wallets'),
+        apiClient.get('/wallet/admin/statistics'),
+      ]);
+
+      if (walletsRes.status === 'fulfilled') {
+        const data = walletsRes.value.data || walletsRes.value;
+        setWallets(Array.isArray(data) ? data : data.wallets || []);
+      }
+      if (statsRes.status === 'fulfilled') {
+        setWalletStats(statsRes.value.data || statsRes.value);
+      }
+    } catch (err) {
+      console.error('Error fetching wallets:', err);
+      setError('Failed to fetch wallet data');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchReviews = async () => {
+    setLoading(true);
+    try {
+      let endpoint = '/reviews/admin/pending';
+      if (reviewFilter === 'flagged') {
+        endpoint = '/reviews/admin/flagged';
+      } else if (reviewFilter === 'all') {
+        endpoint = '/reviews/admin/all';
+      }
+      
+      const response = await apiClient.get(endpoint);
+      const data = response.data || response;
+      setReviews(Array.isArray(data) ? data : data.reviews || []);
+    } catch (err) {
+      console.error('Error fetching reviews:', err);
+      // Don't show error if endpoint doesn't exist yet
+      setReviews([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ============ Wallet Functions ============
+  const handleWalletAction = async () => {
+    if (!selectedWallet || !walletAction) return;
+
+    try {
+      let endpoint = '';
+      let payload = {};
+
+      switch (walletAction) {
+        case 'add':
+          endpoint = `/wallet/admin/${selectedWallet.user_id}/add-credits`;
+          payload = { amount: parseFloat(walletAmount) * 100, reason: walletReason };
+          break;
+        case 'deduct':
+          endpoint = `/wallet/admin/${selectedWallet.user_id}/deduct-credits`;
+          payload = { amount: parseFloat(walletAmount) * 100, reason: walletReason };
+          break;
+        case 'freeze':
+          endpoint = `/wallet/admin/${selectedWallet.user_id}/freeze`;
+          payload = { reason: walletReason };
+          break;
+        case 'unfreeze':
+          endpoint = `/wallet/admin/${selectedWallet.user_id}/unfreeze`;
+          break;
+        default:
+          return;
+      }
+
+      await apiClient.post(endpoint, payload);
+      showSuccess(`Wallet ${walletAction} successful!`);
+      setWalletActionOpen(false);
+      resetWalletAction();
+      fetchWallets();
+    } catch (err) {
+      showError(err.response?.data?.detail || `Failed to ${walletAction} wallet`);
+    }
+  };
+
+  const openWalletAction = (wallet, action) => {
+    setSelectedWallet(wallet);
+    setWalletAction(action);
+    setWalletActionOpen(true);
+  };
+
+  const resetWalletAction = () => {
+    setSelectedWallet(null);
+    setWalletAction('');
+    setWalletAmount('');
+    setWalletReason('');
+  };
+
+  // ============ Reviews Functions ============
+  const handleReviewAction = async () => {
+    if (!selectedReview || !reviewAction) return;
+
+    try {
+      let endpoint = '';
+
+      switch (reviewAction) {
+        case 'approve':
+          endpoint = `/reviews/admin/${selectedReview.id}/approve`;
+          break;
+        case 'reject':
+          endpoint = `/reviews/admin/${selectedReview.id}/reject`;
+          break;
+        case 'feature':
+          endpoint = `/reviews/admin/${selectedReview.id}/feature`;
+          break;
+        default:
+          return;
+      }
+
+      await apiClient.post(endpoint, reviewAction === 'reject' ? { reason: rejectReason } : {});
+      showSuccess(`Review ${reviewAction}d successfully!`);
+      setReviewActionOpen(false);
+      resetReviewAction();
+      fetchReviews();
+    } catch (err) {
+      showError(err.response?.data?.detail || `Failed to ${reviewAction} review`);
+    }
+  };
+
+  const openReviewAction = (review, action) => {
+    setSelectedReview(review);
+    setReviewAction(action);
+    setReviewActionOpen(true);
+  };
+
+  const resetReviewAction = () => {
+    setSelectedReview(null);
+    setReviewAction('');
+    setRejectReason('');
+  };
+
+  // Filter wallets
+  const filteredWallets = wallets.filter((wallet) => {
+    const searchLower = walletSearch.toLowerCase();
+    return (
+      wallet.user?.email?.toLowerCase().includes(searchLower) ||
+      wallet.user?.full_name?.toLowerCase().includes(searchLower)
+    );
+  });
+
+  // Format currency
+  const formatCurrency = (amount) => {
+    return `₹${((amount || 0) / 100).toLocaleString()}`;
+  };
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, flexWrap: 'wrap', gap: 2 }}>
+        <Typography variant="h4" fontWeight={700}>
+          {activeTab === 0 ? 'Payment Management' : activeTab === 1 ? 'Subscription Management' : activeTab === 2 ? 'Wallet Management' : 'Reviews & Feedback'}
+        </Typography>
+        {(activeTab === 2 || activeTab === 3) && (
+          <Button
+            startIcon={<RefreshIcon />}
+            variant="outlined"
+            onClick={activeTab === 2 ? fetchWallets : fetchReviews}
+            disabled={loading}
+          >
+            Refresh
+          </Button>
+        )}
+      </Box>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError(null)}>
+          {error}
+        </Alert>
+      )}
+
+      {/* Orders Section - Uses existing PaymentManagement */}
+      {activeTab === 0 && (
+        <Box sx={{ pt: 3 }}>
+        <PaymentManagement />
+        </Box>
+      )}
+
+      {/* Subscriptions Section - Uses existing SubscriptionManagement */}
+      {activeTab === 1 && (
+        <Box sx={{ pt: 3 }}>
+        <SubscriptionManagement />
+        </Box>
+      )}
+
+      {/* Wallets Section */}
+      {activeTab === 2 && (
+        <Box sx={{ pt: 3 }}>
+        {loading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+            <CircularProgress />
+          </Box>
+        ) : (
+          <>
+            {/* Wallet Stats */}
+            {walletStats && (
+              <Grid container spacing={2} sx={{ mb: 3 }}>
+                <Grid item xs={6} sm={3}>
+                  <Card>
+                    <CardContent sx={{ textAlign: 'center', py: 2 }}>
+                      <Typography variant="h5" fontWeight={700} color="primary">
+                        {walletStats.total_wallets || 0}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Total Wallets
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid item xs={6} sm={3}>
+                  <Card>
+                    <CardContent sx={{ textAlign: 'center', py: 2 }}>
+                      <Typography variant="h5" fontWeight={700} color="success.main">
+                        {formatCurrency(walletStats.total_balance)}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Total Balance
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid item xs={6} sm={3}>
+                  <Card>
+                    <CardContent sx={{ textAlign: 'center', py: 2 }}>
+                      <Typography variant="h5" fontWeight={700} color="info.main">
+                        {walletStats.active_wallets || 0}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Active
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid item xs={6} sm={3}>
+                  <Card>
+                    <CardContent sx={{ textAlign: 'center', py: 2 }}>
+                      <Typography variant="h5" fontWeight={700} color="error.main">
+                        {walletStats.frozen_wallets || 0}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Frozen
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              </Grid>
+            )}
+
+            {/* Search */}
+            <Box sx={{ mb: 3 }}>
+              <TextField
+                size="small"
+                placeholder="Search by user email or name..."
+                value={walletSearch}
+                onChange={(e) => setWalletSearch(e.target.value)}
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon />
+                    </InputAdornment>
+                  ),
+                }}
+                sx={{ minWidth: 300 }}
+              />
+            </Box>
+
+            {/* Wallets Table */}
+            <Card>
+              <TableContainer>
+                <Table>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>User</TableCell>
+                      <TableCell>Balance</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell>Last Transaction</TableCell>
+                      <TableCell align="right">Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {filteredWallets.map((wallet) => (
+                      <TableRow key={wallet.id} hover>
+                        <TableCell>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                            <Avatar sx={{ width: 36, height: 36 }}>
+                              {wallet.user?.full_name?.[0] || wallet.user?.email?.[0]}
+                            </Avatar>
+                            <Box>
+                              <Typography variant="body2" fontWeight={500}>
+                                {wallet.user?.full_name || 'N/A'}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary">
+                                {wallet.user?.email}
+                              </Typography>
+                            </Box>
+                          </Box>
+                        </TableCell>
+                        <TableCell>
+                          <Typography variant="body2" fontWeight={600} color="success.main">
+                            {formatCurrency(wallet.balance)}
+                          </Typography>
+                        </TableCell>
+                        <TableCell>
+                          <Chip
+                            label={wallet.is_frozen ? 'Frozen' : 'Active'}
+                            size="small"
+                            color={wallet.is_frozen ? 'error' : 'success'}
+                            icon={wallet.is_frozen ? <LockIcon /> : <LockOpenIcon />}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          {wallet.last_transaction_at
+                            ? new Date(wallet.last_transaction_at).toLocaleDateString()
+                            : 'Never'}
+                        </TableCell>
+                        <TableCell align="right">
+                          <Tooltip title="Add Credits">
+                            <IconButton
+                              size="small"
+                              color="success"
+                              onClick={() => openWalletAction(wallet, 'add')}
+                              disabled={wallet.is_frozen}
+                            >
+                              <AddIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="Deduct Credits">
+                            <IconButton
+                              size="small"
+                              color="warning"
+                              onClick={() => openWalletAction(wallet, 'deduct')}
+                              disabled={wallet.is_frozen}
+                            >
+                              <RemoveIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          {wallet.is_frozen ? (
+                            <Tooltip title="Unfreeze">
+                              <IconButton
+                                size="small"
+                                color="success"
+                                onClick={() => openWalletAction(wallet, 'unfreeze')}
+                              >
+                                <LockOpenIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          ) : (
+                            <Tooltip title="Freeze">
+                              <IconButton
+                                size="small"
+                                color="error"
+                                onClick={() => openWalletAction(wallet, 'freeze')}
+                              >
+                                <LockIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {filteredWallets.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={5} align="center" sx={{ py: 4 }}>
+                          <Typography color="text.secondary">No wallets found</Typography>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Card>
+          </>
+        )}
+        </Box>
+      )}
+
+      {/* Reviews Section */}
+      {activeTab === 3 && (
+        <Box sx={{ pt: 3 }}>
+        {loading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+            <CircularProgress />
+          </Box>
+        ) : (
+          <>
+            {/* Filter */}
+            <Box sx={{ mb: 3 }}>
+              <FormControl size="small" sx={{ minWidth: 200 }}>
+                <InputLabel>Filter Reviews</InputLabel>
+                <Select
+                  value={reviewFilter}
+                  label="Filter Reviews"
+                  onChange={(e) => setReviewFilter(e.target.value)}
+                >
+                  <MenuItem value="pending">Pending Approval</MenuItem>
+                  <MenuItem value="flagged">Flagged</MenuItem>
+                  <MenuItem value="all">All Reviews</MenuItem>
+                </Select>
+              </FormControl>
+            </Box>
+
+            {/* Reviews Table */}
+            <Card>
+              <TableContainer>
+                <Table>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>User</TableCell>
+                      <TableCell>Course</TableCell>
+                      <TableCell>Rating</TableCell>
+                      <TableCell>Review</TableCell>
+                      <TableCell>Status</TableCell>
+                      <TableCell align="right">Actions</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {reviews.map((review) => (
+                      <TableRow key={review.id} hover>
+                        <TableCell>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <Avatar sx={{ width: 32, height: 32 }}>
+                              {review.user?.full_name?.[0] || 'U'}
+                            </Avatar>
+                            <Typography variant="body2">
+                              {review.user?.full_name || review.user?.email || 'Unknown'}
+                            </Typography>
+                          </Box>
+                        </TableCell>
+                        <TableCell>
+                          <Typography variant="body2" sx={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {review.course?.title || 'Unknown Course'}
+                          </Typography>
+                        </TableCell>
+                        <TableCell>
+                          <Rating value={review.rating} readOnly size="small" />
+                        </TableCell>
+                        <TableCell>
+                          <Typography
+                            variant="body2"
+                            sx={{
+                              maxWidth: 250,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {review.comment || 'No comment'}
+                          </Typography>
+                        </TableCell>
+                        <TableCell>
+                          <Chip
+                            label={review.status || 'pending'}
+                            size="small"
+                            color={
+                              review.status === 'approved'
+                                ? 'success'
+                                : review.status === 'rejected'
+                                ? 'error'
+                                : review.is_flagged
+                                ? 'warning'
+                                : 'default'
+                            }
+                            icon={review.is_flagged ? <FlagIcon /> : undefined}
+                          />
+                          {review.is_featured && (
+                            <Chip
+                              label="Featured"
+                              size="small"
+                              color="primary"
+                              sx={{ ml: 0.5 }}
+                            />
+                          )}
+                        </TableCell>
+                        <TableCell align="right">
+                          {review.status !== 'approved' && (
+                            <Tooltip title="Approve">
+                              <IconButton
+                                size="small"
+                                color="success"
+                                onClick={() => openReviewAction(review, 'approve')}
+                              >
+                                <CheckCircleIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                          {review.status !== 'rejected' && (
+                            <Tooltip title="Reject">
+                              <IconButton
+                                size="small"
+                                color="error"
+                                onClick={() => openReviewAction(review, 'reject')}
+                              >
+                                <CancelIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                          {!review.is_featured && review.status === 'approved' && (
+                            <Tooltip title="Feature">
+                              <IconButton
+                                size="small"
+                                color="primary"
+                                onClick={() => openReviewAction(review, 'feature')}
+                              >
+                                <StarIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {reviews.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                          <Typography color="text.secondary">
+                            No {reviewFilter === 'pending' ? 'pending' : reviewFilter === 'flagged' ? 'flagged' : ''} reviews found
+                          </Typography>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Card>
+          </>
+        )}
+        </Box>
+      )}
+
+      {/* Wallet Action Dialog */}
+      <Dialog open={walletActionOpen} onClose={() => setWalletActionOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>
+          {walletAction === 'add' && 'Add Credits'}
+          {walletAction === 'deduct' && 'Deduct Credits'}
+          {walletAction === 'freeze' && 'Freeze Wallet'}
+          {walletAction === 'unfreeze' && 'Unfreeze Wallet'}
+        </DialogTitle>
+        <DialogContent>
+          <Box sx={{ mt: 2, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <Typography>
+              User: <strong>{selectedWallet?.user?.full_name || selectedWallet?.user?.email}</strong>
+            </Typography>
+            <Typography>
+              Current Balance: <strong>{formatCurrency(selectedWallet?.balance)}</strong>
+            </Typography>
+
+            {(walletAction === 'add' || walletAction === 'deduct') && (
+              <TextField
+                label="Amount (₹)"
+                type="number"
+                value={walletAmount}
+                onChange={(e) => setWalletAmount(e.target.value)}
+                fullWidth
+                required
+                InputProps={{
+                  startAdornment: <InputAdornment position="start">₹</InputAdornment>,
+                }}
+              />
+            )}
+
+            {walletAction !== 'unfreeze' && (
+              <TextField
+                label="Reason"
+                value={walletReason}
+                onChange={(e) => setWalletReason(e.target.value)}
+                fullWidth
+                multiline
+                rows={2}
+                required={walletAction === 'freeze'}
+              />
+            )}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setWalletActionOpen(false)}>Cancel</Button>
+          <Button
+            variant="contained"
+            color={walletAction === 'add' || walletAction === 'unfreeze' ? 'success' : 'warning'}
+            onClick={handleWalletAction}
+            disabled={
+              (walletAction === 'add' || walletAction === 'deduct') && !walletAmount
+            }
+          >
+            Confirm
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Review Action Dialog */}
+      <Dialog open={reviewActionOpen} onClose={() => setReviewActionOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>
+          {reviewAction === 'approve' && 'Approve Review'}
+          {reviewAction === 'reject' && 'Reject Review'}
+          {reviewAction === 'feature' && 'Feature Review'}
+        </DialogTitle>
+        <DialogContent>
+          <Box sx={{ mt: 2 }}>
+            {selectedReview && (
+              <Box sx={{ mb: 2 }}>
+                <Typography variant="body2" color="text.secondary" gutterBottom>
+                  Review by {selectedReview.user?.full_name || 'Unknown'}
+                </Typography>
+                <Rating value={selectedReview.rating} readOnly size="small" />
+                <Typography variant="body2" sx={{ mt: 1 }}>
+                  "{selectedReview.comment}"
+                </Typography>
+              </Box>
+            )}
+
+            {reviewAction === 'approve' && (
+              <Typography>Are you sure you want to approve this review?</Typography>
+            )}
+
+            {reviewAction === 'reject' && (
+              <TextField
+                label="Rejection Reason"
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                fullWidth
+                multiline
+                rows={2}
+                sx={{ mt: 2 }}
+              />
+            )}
+
+            {reviewAction === 'feature' && (
+              <Typography>
+                This review will be highlighted on the course page. Continue?
+              </Typography>
+            )}
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setReviewActionOpen(false)}>Cancel</Button>
+          <Button
+            variant="contained"
+            color={reviewAction === 'reject' ? 'error' : 'success'}
+            onClick={handleReviewAction}
+          >
+            {reviewAction === 'approve' && 'Approve'}
+            {reviewAction === 'reject' && 'Reject'}
+            {reviewAction === 'feature' && 'Feature'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+};
+
+export default CommerceHub;
